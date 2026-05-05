@@ -176,6 +176,13 @@ class WanRunner(DisaggMixin, DefaultRunner):
         return False
 
     def load_vae_encoder(self):
+        if self.config["task"] not in ["i2v", "flf2v", "animate", "vace", "s2v", "rs2v"]:
+            return None
+
+        if self.config.get("use_tae", False) and self.config.get("use_tae_encoder", False):
+            tae_path = find_torch_model_path(self.config, "tae_path", self.tiny_vae_name)
+            return self.tiny_vae_cls(vae_path=tae_path, device=self.init_device, need_scaled=self.config.get("need_scaled", False)).to(AI_DEVICE)
+
         # offload config
         vae_offload = self.config.get("vae_cpu_offload", self.config.get("cpu_offload"))
         if vae_offload:
@@ -194,10 +201,7 @@ class WanRunner(DisaggMixin, DefaultRunner):
             "use_lightvae": self.config.get("use_lightvae", False),
             "dummy_model": self.config.get("dummy_model", False),
         }
-        if self.config["task"] not in ["i2v", "flf2v", "animate", "vace", "s2v", "rs2v"]:
-            return None
-        else:
-            return self.vae_cls(**vae_config)
+        return self.vae_cls(**vae_config)
 
     def load_vae_decoder(self):
         # offload config
@@ -227,7 +231,14 @@ class WanRunner(DisaggMixin, DefaultRunner):
 
     def load_vae(self):
         vae_encoder = self.load_vae_encoder()
-        if vae_encoder is None or self.config.get("use_tae", False):
+        use_tae = self.config.get("use_tae", False)
+        use_tae_encoder = use_tae and self.config.get("use_tae_encoder", False)
+
+        if use_tae_encoder and vae_encoder is not None:
+            # encoder is tiny VAE; share the instance for decode too.
+            vae_decoder = vae_encoder
+        elif use_tae or vae_encoder is None:
+            # decoder differs from encoder (full→tiny, or encoder absent).
             vae_decoder = self.load_vae_decoder()
         else:
             vae_decoder = vae_encoder
@@ -857,6 +868,9 @@ class Wan22DenseRunner(WanRunner):
     def load_vae_encoder(self):
         if self.config["task"] not in ["i2v", "flf2v", "animate", "vace", "s2v", "rs2v"]:
             return None
+        if self.config.get("use_tae", False) and self.config.get("use_tae_encoder", False):
+            tae_path = find_torch_model_path(self.config, "tae_path", self.tiny_vae_name)
+            return self.tiny_vae_cls(vae_path=tae_path, device=self.init_device, need_scaled=self.config.get("need_scaled", False)).to(AI_DEVICE)
         vae_offload = self.config.get("vae_cpu_offload", self.config.get("cpu_offload"))
         return self.vae_cls(**self._build_wan22_vae_config(vae_offload))
 

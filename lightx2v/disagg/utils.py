@@ -259,12 +259,24 @@ def get_vae_parallel(config: Dict[str, Any]):
 def load_wan_vae_encoder(config: Dict[str, Any]):
     from lightx2v.models.video_encoders.hf.wan.vae import WanVAE
     from lightx2v.models.video_encoders.hf.wan.vae_2_2 import Wan2_2_VAE
+    from lightx2v.models.video_encoders.hf.wan.vae_tiny import Wan2_2_VAE_tiny, WanVAE_tiny
 
     vae_name = config.get("vae_name", "Wan2.1_VAE.pth")
+    tiny_vae_name = "taew2_1.pth"
     if config.get("model_cls", "") == "wan2.2":
         vae_cls = Wan2_2_VAE
+        tiny_vae_cls = Wan2_2_VAE_tiny
+        tiny_vae_name = "taew2_2.pth"
     else:
         vae_cls = WanVAE
+        tiny_vae_cls = WanVAE_tiny
+
+    if config["task"] not in ["i2v", "flf2v", "animate", "vace", "s2v"]:
+        return None
+
+    if config.get("use_tae", False) and config.get("use_tae_encoder", False):
+        tae_path = find_torch_model_path(config, "tae_path", tiny_vae_name)
+        return tiny_vae_cls(vae_path=tae_path, device=AI_DEVICE, need_scaled=config.get("need_scaled", False)).to(AI_DEVICE)
 
     # offload config
     vae_offload = config.get("vae_cpu_offload", config.get("cpu_offload"))
@@ -283,10 +295,7 @@ def load_wan_vae_encoder(config: Dict[str, Any]):
         "load_from_rank0": config.get("load_from_rank0", False),
         "use_lightvae": config.get("use_lightvae", False),
     }
-    if config["task"] not in ["i2v", "flf2v", "animate", "vace", "s2v"]:
-        return None
-    else:
-        return vae_cls(**vae_config)
+    return vae_cls(**vae_config)
 
 
 def load_wan_vae_decoder(config: Dict[str, Any]):

@@ -1,12 +1,12 @@
 {
     "infer_steps": 4,
-    "target_video_length": 81,
+    "target_video_length": 33,
     "text_len": 512,
-    "target_height": 720,
-    "target_width": 1280,
-    "self_attn_1_type": "flash_attn3",
-    "cross_attn_1_type": "flash_attn3",
-    "cross_attn_2_type": "flash_attn3",
+    "target_height": 1280,
+    "target_width": 720,
+    "self_attn_1_type": "radial_attn",
+    "cross_attn_1_type": "flash_attn2",
+    "cross_attn_2_type": "flash_attn2",
     "sample_guide_scale": [
         3.5,
         3.5
@@ -25,11 +25,14 @@
         500,
         250
     ],
-    "high_noise_original_ckpt": "lightx2v/Wan2.2-Distill-Models/wan2.2_i2v_A14b_high_noise_lightx2v_4step.safetensors",
-    "low_noise_original_ckpt": "lightx2v/Wan2.2-Distill-Models/wan2.2_i2v_A14b_low_noise_lightx2v_4step.safetensors",
+    "high_noise_original_ckpt": "/mnt/bn/ai-interact-hl/video_gen_modelhub/Wan2.2-Distill-Models/wan2.2_i2v_A14b_high_noise_lightx2v_4step.safetensors",
+    "low_noise_original_ckpt": "/mnt/bn/ai-interact-hl/video_gen_modelhub/Wan2.2-Distill-Models/wan2.2_i2v_A14b_low_noise_lightx2v_4step.safetensors",
     "parallel": {
-        "seq_p_size": 4,
+        "seq_p_size": 8,
         "seq_p_attn_type": "ulysses",
-        "cfg_p_size": 2
-    }
+        "cfg_p_size": 1
+    },
+    "use_tae": true,
+    "tae_path": "/mnt/bn/ai-interact-hl/users/luoshujie/workspace/LightX2V/taew2_1.pth"
+
 }

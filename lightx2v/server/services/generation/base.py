@@ -48,6 +48,12 @@ class BaseGenerationService(ABC):
     async def _process_image_path(self, image_path: str, task_data: Dict[str, Any]) -> None:
         task_data["image_path"] = await self._resolve_image_path(image_path)
 
+    async def _process_last_frame_path(self, last_frame_path: str, task_data: Dict[str, Any]) -> None:
+        if not last_frame_path:
+            return
+
+        task_data["last_frame_path"] = await self._resolve_image_path(last_frame_path)
+
     async def _process_image_mask_path(self, image_mask_path: str, task_data: Dict[str, Any]) -> None:
         if not image_mask_path:
             return
@@ -154,6 +160,10 @@ class BaseGenerationService(ABC):
                 await self._process_image_path(message.image_path, task_data)
                 logger.info(f"Task {message.task_id} image path: {task_data.get('image_path')}")
 
+            if hasattr(message, "last_frame_path") and message.last_frame_path:
+                await self._process_last_frame_path(message.last_frame_path, task_data)
+                logger.info(f"Task {message.task_id} last frame path: {task_data.get('last_frame_path')}")
+
             if hasattr(message, "image_mask_path") and message.image_mask_path:
                 await self._process_image_mask_path(message.image_mask_path, task_data)
                 logger.info(f"Task {message.task_id} image mask path: {task_data.get('image_mask_path')}")
@@ -169,7 +179,10 @@ class BaseGenerationService(ABC):
 
             self._prepare_output_path(message.save_result_path, task_data)
             task_data["seed"] = message.seed
-            task_data["resize_mode"] = message.resize_mode
+            if message.resize_mode is not None:
+                task_data["resize_mode"] = message.resize_mode
+            if getattr(message, "resolution", None) is not None:
+                task_data["resolution"] = message.resolution
 
             result = await self.inference_service.submit_task_async(task_data)
 

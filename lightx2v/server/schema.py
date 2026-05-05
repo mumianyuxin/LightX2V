@@ -57,11 +57,13 @@ class VideoTaskRequest(BaseTaskRequest):
     num_fragments: int = Field(1, description="Number of fragments")
     target_video_length: int = Field(81, description="Target video length")
     video_path: str = Field("", description="Input video path (for SR/V2V-like tasks)")
+    last_frame_path: str = Field("", description="Last frame path for flf2v (URL, base64, or local path)")
     audio_path: str = Field("", description="Input audio path (Wan-Audio)")
     video_duration: int = Field(5, description="Video duration (Wan-Audio)")
     talk_objects: Optional[list[TalkObject]] = Field(None, description="Talk objects (Wan-Audio)")
     target_fps: Optional[int] = Field(16, description="Target FPS for video frame interpolation (overrides config)")
-    resize_mode: Optional[str] = Field("adaptive", description="Resize mode (adaptive, keep_ratio_fixed_area, fixed_min_area, fixed_max_area, fixed_shape, fixed_min_side)")
+    resize_mode: Optional[str] = Field(None, description="Resize mode (adaptive, keep_ratio_fixed_area, fixed_min_area, fixed_max_area, fixed_shape, fixed_min_side). None = follow config; default leaves config-driven max_area path active.")
+    resolution: Optional[str] = Field(None, description="Bucket resolution for adaptive resize_mode (480p, 540p, 720p). Only effective when resize_mode='adaptive'.")
 
 
 class ImageTaskRequest(BaseTaskRequest):
