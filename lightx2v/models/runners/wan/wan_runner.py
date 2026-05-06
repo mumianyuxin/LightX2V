@@ -445,6 +445,82 @@ class WanRunner(DisaggMixin, DefaultRunner):
             gc.collect()
         return clip_encoder_out
 
+    def _is_wan22_moe_i2v_multi_keyframe_enabled(self):
+        return self.config.get("task") == "i2v" and self.config.get("model_cls") in {"wan2.2_moe", "wan2.2_moe_distill"}
+
+    @staticmethod
+    def _parse_multi_keyframe_image_paths(image_path):
+        if not isinstance(image_path, str):
+            return [image_path] if image_path else []
+        return [path.strip() for path in image_path.split(",") if path.strip()]
+
+    @staticmethod
+    def _parse_multi_keyframe_frame_indices(image_frame_idx):
+        if image_frame_idx is None or image_frame_idx == "":
+            return None
+        if isinstance(image_frame_idx, str):
+            parsed = [int(item.strip()) for item in image_frame_idx.split(",") if item.strip()]
+            return parsed or None
+        if isinstance(image_frame_idx, (list, tuple)):
+            return [int(item) for item in image_frame_idx]
+        return [int(image_frame_idx)]
+
+    def _resolve_multi_keyframe_frame_indices(self, image_frame_idx, keyframe_count):
+        frame_indices = self._parse_multi_keyframe_frame_indices(image_frame_idx)
+        if frame_indices is None:
+            if keyframe_count == 1:
+                return [0]
+            max_frame_idx = self.config["target_video_length"] - 1
+            if max_frame_idx <= 0:
+                return [0] * keyframe_count
+            return [round(i * max_frame_idx / (keyframe_count - 1)) for i in range(keyframe_count)]
+        if len(frame_indices) != keyframe_count:
+            raise ValueError(f"wan2.2 i2v image_frame_idx: expected {keyframe_count} indices, got {len(frame_indices)}")
+        max_frame_idx = self.config["target_video_length"] - 1
+        for frame_idx in frame_indices:
+            if frame_idx < 0 or frame_idx > max_frame_idx:
+                raise ValueError(f"wan2.2 i2v image_frame_idx out of range: {frame_idx}, expected 0..{max_frame_idx}")
+        return frame_indices
+
+    @ProfilingContext4DebugL2("Run Encoders")
+    def _run_input_encoder_local_i2v(self):
+        if not self._is_wan22_moe_i2v_multi_keyframe_enabled():
+            return super()._run_input_encoder_local_i2v()
+
+        image_paths = self._parse_multi_keyframe_image_paths(self.input_info.image_path)
+        if not image_paths:
+            return super()._run_input_encoder_local_i2v()
+
+        frame_indices = self._resolve_multi_keyframe_frame_indices(getattr(self.input_info, "image_frame_idx", None), len(image_paths))
+        if len(image_paths) == 1 and frame_indices == [0]:
+            return super()._run_input_encoder_local_i2v()
+
+        keyframes = []
+        first_frame_ori = None
+        first_latent_shape = None
+        first_target_shape = None
+        for idx, image_path in enumerate(image_paths):
+            frame, frame_ori = self.read_image_input(image_path)
+            keyframes.append(frame)
+            if idx == 0:
+                first_frame_ori = frame_ori
+                first_latent_shape = list(getattr(self.input_info, "latent_shape", []))
+                first_target_shape = list(getattr(self.input_info, "target_shape", []))
+
+        clip_encoder_out = self.run_image_encoder(keyframes[0]) if self.config.get("use_image_encoder", True) else None
+        if first_latent_shape:
+            self.input_info.latent_shape = first_latent_shape
+        if first_target_shape:
+            self.input_info.target_shape = first_target_shape
+        vae_encode_out, latent_shape = self.run_vae_encoder(keyframes[0], keyframes=keyframes, keyframe_indices=frame_indices)
+        self.input_info.latent_shape = latent_shape
+        if first_frame_ori is not None:
+            self.input_info.original_size = first_frame_ori.size
+        text_encoder_output = self.run_text_encoder(self.input_info)
+        torch_device_module.empty_cache()
+        gc.collect()
+        return self.get_encoder_output_i2v(clip_encoder_out, vae_encode_out, text_encoder_output, keyframes[0])
+
     def _adjust_latent_for_grid_splitting(self, latent_h, latent_w, world_size):
         """
         Adjust latent dimensions for optimal 2D grid splitting.
@@ -503,7 +579,7 @@ class WanRunner(DisaggMixin, DefaultRunner):
         metrics_func=monitor_cli.lightx2v_run_vae_encoder_image_duration,
         metrics_labels=["WanRunner"],
     )
-    def run_vae_encoder(self, first_frame, last_frame=None):
+    def run_vae_encoder(self, first_frame, last_frame=None, keyframes=None, keyframe_indices=None):
         if self.config.get("resize_mode", None) is None:
             h, w = first_frame.shape[2:]
             aspect_ratio = h / w
@@ -528,6 +604,8 @@ class WanRunner(DisaggMixin, DefaultRunner):
             world_size_h, world_size_w = None, None
 
         if self.config.get("changing_resolution", False):
+            if keyframes is not None:
+                raise NotImplementedError("wan2.2 i2v multi-keyframe conditioning does not support changing_resolution")
             assert last_frame is None
             vae_encode_out_list = []
             for i in range(len(self.config["resolution_rate"])):
@@ -539,6 +617,9 @@ class WanRunner(DisaggMixin, DefaultRunner):
             vae_encode_out_list.append(self.get_vae_encoder_output(first_frame, latent_h, latent_w, world_size_h=world_size_h, world_size_w=world_size_w))
             return vae_encode_out_list, latent_shape
         else:
+            if keyframes is not None:
+                vae_encoder_out = self.get_multi_keyframe_vae_encoder_output(keyframes, keyframe_indices, latent_h, latent_w, world_size_h=world_size_h, world_size_w=world_size_w)
+                return vae_encoder_out, latent_shape
             if last_frame is not None:
                 first_frame_size = first_frame.shape[2:]
                 last_frame_size = last_frame.shape[2:]
@@ -551,6 +632,54 @@ class WanRunner(DisaggMixin, DefaultRunner):
                     last_frame = TF.center_crop(last_frame, last_frame_size)
             vae_encoder_out = self.get_vae_encoder_output(first_frame, latent_h, latent_w, last_frame, world_size_h=world_size_h, world_size_w=world_size_w)
             return vae_encoder_out, latent_shape
+
+    def get_multi_keyframe_vae_encoder_output(self, keyframes, keyframe_indices, lat_h, lat_w, world_size_h=None, world_size_w=None):
+        if len(keyframes) != len(keyframe_indices):
+            raise ValueError(f"wan2.2 i2v keyframes and frame indices must have the same length, got {len(keyframes)} and {len(keyframe_indices)}")
+        h = lat_h * self.config["vae_stride"][1]
+        w = lat_w * self.config["vae_stride"][2]
+        target_video_length = self.config["target_video_length"]
+
+        msk = torch.zeros(
+            1,
+            target_video_length,
+            lat_h,
+            lat_w,
+            device=torch.device(AI_DEVICE),
+        )
+        for frame_idx in keyframe_indices:
+            msk[:, frame_idx] = 1
+
+        msk = torch.concat([torch.repeat_interleave(msk[:, 0:1], repeats=4, dim=1), msk[:, 1:]], dim=1)
+        msk = msk.view(1, msk.shape[1] // 4, 4, lat_h, lat_w)
+        msk = msk.transpose(1, 2)[0]
+
+        if self.config.get("lazy_load", False) or self.config.get("unload_modules", False):
+            self.vae_encoder = self.load_vae_encoder()
+
+        vae_input = torch.zeros(3, target_video_length, h, w)
+        first_frame_size = keyframes[0].shape[2:]
+        for keyframe, frame_idx in zip(keyframes, keyframe_indices):
+            frame = keyframe
+            frame_size = frame.shape[2:]
+            if frame_size != first_frame_size:
+                resize_ratio = max(first_frame_size[0] / frame_size[0], first_frame_size[1] / frame_size[1])
+                crop_size = [
+                    round(frame_size[0] * resize_ratio),
+                    round(frame_size[1] * resize_ratio),
+                ]
+                frame = TF.center_crop(frame, crop_size)
+            vae_input[:, frame_idx : frame_idx + 1] = torch.nn.functional.interpolate(frame.cpu(), size=(h, w), mode="bicubic").transpose(0, 1)
+        vae_input = vae_input.to(AI_DEVICE)
+
+        vae_encoder_out = self.vae_encoder.encode(vae_input.unsqueeze(0).to(GET_DTYPE()), world_size_h=world_size_h, world_size_w=world_size_w)
+
+        if self.config.get("lazy_load", False) or self.config.get("unload_modules", False):
+            del self.vae_encoder
+            torch_device_module.empty_cache()
+            gc.collect()
+        vae_encoder_out = torch.concat([msk, vae_encoder_out]).to(GET_DTYPE())
+        return vae_encoder_out
 
     def get_vae_encoder_output(self, first_frame, lat_h, lat_w, last_frame=None, world_size_h=None, world_size_w=None):
         h = lat_h * self.config["vae_stride"][1]

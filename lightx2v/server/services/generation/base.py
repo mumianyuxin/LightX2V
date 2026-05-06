@@ -45,8 +45,23 @@ class BaseGenerationService(ABC):
         else:
             return image_path
 
+    def _split_image_paths(self, image_path: str) -> list[str]:
+        if not image_path:
+            return []
+        if is_base64_image(image_path):
+            return [image_path]
+        return [path.strip() for path in image_path.split(",") if path.strip()]
+
     async def _process_image_path(self, image_path: str, task_data: Dict[str, Any]) -> None:
-        task_data["image_path"] = await self._resolve_image_path(image_path)
+        image_paths = self._split_image_paths(image_path)
+        if len(image_paths) <= 1:
+            task_data["image_path"] = await self._resolve_image_path(image_path)
+            return
+
+        resolved_paths = []
+        for path in image_paths:
+            resolved_paths.append(await self._resolve_image_path(path))
+        task_data["image_path"] = ",".join(resolved_paths)
 
     async def _process_last_frame_path(self, last_frame_path: str, task_data: Dict[str, Any]) -> None:
         if not last_frame_path:

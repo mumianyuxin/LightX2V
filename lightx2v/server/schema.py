@@ -1,5 +1,5 @@
 import random
-from typing import Optional
+from typing import Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -32,7 +32,7 @@ class BaseTaskRequest(DisaggOverrideRequest):
     prompt: str = Field("", description="Generation prompt")
     use_prompt_enhancer: bool = Field(False, description="Whether to use prompt enhancer")
     negative_prompt: str = Field("", description="Negative prompt")
-    image_path: str = Field("", description="Base64 encoded image or URL")
+    image_path: str = Field("", description="Base64 encoded image, URL, local path, or comma-separated image paths for multi-keyframe I2V")
     image_mask_path: str = Field("", description="Mask image path (supports URL, base64, or local path)")
     save_result_path: str = Field("", description="Save result path (optional, defaults to task_id, suffix auto-detected)")
     presigned_url: str = Field("", description="Optional presigned URL for uploading final sync result")
@@ -56,13 +56,20 @@ class BaseTaskRequest(DisaggOverrideRequest):
 class VideoTaskRequest(BaseTaskRequest):
     num_fragments: int = Field(1, description="Number of fragments")
     target_video_length: int = Field(81, description="Target video length")
+    image_frame_idx: Optional[Union[str, list[int]]] = Field(None, description="I2V keyframe pixel-frame indices, either comma-separated string or integer list")
     video_path: str = Field("", description="Input video path (for SR/V2V-like tasks)")
     last_frame_path: str = Field("", description="Last frame path for flf2v (URL, base64, or local path)")
     audio_path: str = Field("", description="Input audio path (Wan-Audio)")
     video_duration: int = Field(5, description="Video duration (Wan-Audio)")
     talk_objects: Optional[list[TalkObject]] = Field(None, description="Talk objects (Wan-Audio)")
     target_fps: Optional[int] = Field(16, description="Target FPS for video frame interpolation (overrides config)")
-    resize_mode: Optional[str] = Field(None, description="Resize mode (adaptive, keep_ratio_fixed_area, fixed_min_area, fixed_max_area, fixed_shape, fixed_min_side). None = follow config; default leaves config-driven max_area path active.")
+    resize_mode: Optional[str] = Field(
+        None,
+        description=(
+            "Resize mode (adaptive, keep_ratio_fixed_area, fixed_min_area, fixed_max_area, fixed_shape, fixed_min_side). "
+            "None = follow config; default leaves config-driven max_area path active."
+        ),
+    )
     resolution: Optional[str] = Field(None, description="Bucket resolution for adaptive resize_mode (480p, 540p, 720p). Only effective when resize_mode='adaptive'.")
 
 

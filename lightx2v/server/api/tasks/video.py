@@ -17,12 +17,21 @@ def _write_file_sync(file_path: Path, content: bytes) -> None:
         buffer.write(content)
 
 
+def _split_request_image_paths(image_path: str) -> list[str]:
+    if not image_path:
+        return []
+    if image_path.startswith("data:image/"):
+        return [image_path]
+    return [path.strip() for path in image_path.split(",") if path.strip()]
+
+
 @router.post("/", response_model=TaskResponse)
 async def create_video_task(message: VideoTaskRequest):
     try:
-        if hasattr(message, "image_path") and message.image_path and message.image_path.startswith("http"):
-            if not await validate_url_async(message.image_path):
-                raise HTTPException(status_code=400, detail=f"Image URL is not accessible: {message.image_path}")
+        if hasattr(message, "image_path") and message.image_path:
+            for image_path in _split_request_image_paths(message.image_path):
+                if image_path.startswith("http") and not await validate_url_async(image_path):
+                    raise HTTPException(status_code=400, detail=f"Image URL is not accessible: {image_path}")
 
         task_id = task_manager.create_task(message)
         message.task_id = task_id
